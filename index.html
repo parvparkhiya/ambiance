@@ -179,6 +179,54 @@
       border: none;
     }
 
+    /* ── Custom toggle switch ── */
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 36px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .toggle-slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #1e1e2e;
+      border: 1px solid #2a2a3a;
+      transition: 0.3s;
+      border-radius: 18px;
+    }
+    .toggle-slider:before {
+      position: absolute;
+      content: "";
+      height: 12px;
+      width: 12px;
+      left: 2px;
+      bottom: 2px;
+      background: #5a5a7a;
+      transition: 0.3s;
+      border-radius: 50%;
+    }
+    input:checked + .toggle-slider {
+      background: rgba(90, 74, 138, 0.2);
+      border-color: #5a4a8a;
+    }
+    input:checked + .toggle-slider:before {
+      transform: translateX(18px);
+      background: #8a7ab0;
+    }
+    .toggle-slider:hover:before {
+      background: #7a6a9a;
+    }
+
     /* ── Right synth panel ── */
     .synth-panel {
       position: fixed;
@@ -350,7 +398,7 @@
 
   <!-- Center content -->
   <div class="center">
-    <h1>Generative Pads</h1>
+    <h1>AMBIANCE</h1>
 
     <div class="selectors">
       <select id="rootSelect">
@@ -401,8 +449,16 @@
       </div>
       <div class="slider-row">
         <span class="lbl">octave</span>
-        <input type="range" class="styled-slider" id="octaveSlider" min="-2" max="2" value="0" step="1">
+        <input type="range" class="styled-slider" id="octaveSlider" min="0" max="2" value="0" step="1">
         <span class="val" id="octaveVal">0</span>
+      </div>
+      <div class="slider-row">
+        <span class="lbl">auto shift</span>
+        <label class="toggle-switch">
+          <input type="checkbox" id="autoOctaveToggle" checked>
+          <span class="toggle-slider"></span>
+        </label>
+        <span class="val" id="autoOctaveVal">on</span>
       </div>
     </div>
   </div>
@@ -461,8 +517,13 @@
       <div class="synth-section-label">timing</div>
       <div class="slider-row">
         <span class="lbl">tempo</span>
-        <input type="range" class="styled-slider" id="tempoSlider" min="5" max="100" value="35">
-        <span class="val" id="tempoVal">6.0s</span>
+        <input type="range" class="styled-slider" id="tempoSlider" min="5" max="100" value="10">
+        <span class="val" id="tempoVal">10.0s</span>
+      </div>
+      <div class="slider-row">
+        <span class="lbl">melody</span>
+        <input type="range" class="styled-slider" id="musicalitySlider" min="0" max="100" value="65">
+        <span class="val" id="musicalityVal">65%</span>
       </div>
 
     </div>
@@ -487,7 +548,7 @@
         ],
         attack: 2.5, release: 3.0,
         cutoff: 1200, reso: 0.7,
-        detune: 7, vibrato: 0, drift: 10, tempo: 6.0,
+        detune: 7, vibrato: 0, drift: 10, tempo: 10.0,
       },
       warm: {
         layers: [
@@ -497,7 +558,7 @@
         ],
         attack: 2.0, release: 4.0,
         cutoff: 600, reso: 1.2,
-        detune: 12, vibrato: 0, drift: 15, tempo: 7.0,
+        detune: 12, vibrato: 0, drift: 15, tempo: 10.0,
       },
       glass: {
         layers: [
@@ -507,7 +568,7 @@
         ],
         attack: 1.5, release: 3.5,
         cutoff: 3500, reso: 0.3,
-        detune: 5, vibrato: 0, drift: 5, tempo: 5.5,
+        detune: 5, vibrato: 0, drift: 5, tempo: 8.5,
       },
       dark: {
         layers: [
@@ -533,7 +594,7 @@
         ],
         attack: 3.0, release: 4.0,
         cutoff: 2000, reso: 0.5,
-        detune: 8, vibrato: 45, drift: 12, tempo: 7.0,
+        detune: 8, vibrato: 45, drift: 12, tempo: 9.0,
       },
       shimmer: {
         layers: [
@@ -544,7 +605,7 @@
         ],
         attack: 2.0, release: 5.0,
         cutoff: 4000, reso: 0.4,
-        detune: 6, vibrato: 15, drift: 8, tempo: 6.5,
+        detune: 6, vibrato: 15, drift: 8, tempo: 8.5,
       },
     };
 
@@ -639,6 +700,7 @@
     let audioCtx = null, masterGain = null, reverbGain = null, convolver = null;
     let isPlaying = false, chordTimeout = null, activeVoices = [];
     let lastChordIndex = -1, currentChordPool = [];
+    let octaveShiftTimeout = null;
 
     // ── DOM refs ──────────────────────────────────────────────
     const $ = id => document.getElementById(id);
@@ -646,16 +708,17 @@
     const chordDisplay = $('chordDisplay'), bgGlow = $('bgGlow');
     const rootSelect = $('rootSelect'), scaleSelect = $('scaleSelect'), padSelect = $('padSelect');
     const volumeSlider = $('volumeSlider'), reverbSlider = $('reverbSlider');
+    const autoOctaveToggle = $('autoOctaveToggle'), autoOctaveVal = $('autoOctaveVal');
     const synthTab = $('synthTab'), synthPanel = $('synthPanel');
     const attackSlider = $('attackSlider'), releaseSlider = $('releaseSlider');
     const cutoffSlider = $('cutoffSlider'), resoSlider = $('resoSlider');
     const detuneSlider = $('detuneSlider'), vibratoSlider = $('vibratoSlider');
-    const driftSlider = $('driftSlider'), tempoSlider = $('tempoSlider');
+    const driftSlider = $('driftSlider'), tempoSlider = $('tempoSlider'), musicalitySlider = $('musicalitySlider');
     const volVal = $('volVal'), revVal = $('revVal');
     const attackVal = $('attackVal'), releaseVal = $('releaseVal');
     const cutoffVal = $('cutoffVal'), resoVal = $('resoVal');
     const detuneVal = $('detuneVal'), vibratoVal = $('vibratoVal');
-    const driftVal = $('driftVal'), tempoVal = $('tempoVal');
+    const driftVal = $('driftVal'), tempoVal = $('tempoVal'), musicalityVal = $('musicalityVal');
     const oscLayersEl = $('oscLayers');
 
     // ── Build oscillator layer UI ─────────────────────────────
@@ -790,6 +853,7 @@
       vibratoVal.textContent = vib.rate === 0 ? 'off' : vib.rate.toFixed(1) + 'Hz';
       driftVal.textContent = driftSlider.value + '%';
       tempoVal.textContent = sliderToTempo(+tempoSlider.value).toFixed(1) + 's';
+      musicalityVal.textContent = musicalitySlider.value + '%';
     }
 
     loadPresetToUI(PAD_PRESETS.ethereal);
@@ -806,6 +870,37 @@
     $('octaveSlider').addEventListener('input', () => {
       $('octaveVal').textContent = ($('octaveSlider').value > 0 ? '+' : '') + $('octaveSlider').value;
       refreshChordPool();
+    });
+
+    // ── Auto octave shift ─────────────────────────────────────
+    function scheduleOctaveShift() {
+      if (!autoOctaveToggle.checked || !isPlaying) {
+        octaveShiftTimeout = null;
+        return;
+      }
+      
+      const delay = (30 + Math.random() * 30) * 1000; // 30-60 seconds
+      octaveShiftTimeout = setTimeout(() => {
+        const currentOctave = parseInt($('octaveSlider').value);
+        const possibleShifts = [0, 1, 2].filter(v => v !== currentOctave);
+        const newOctave = possibleShifts[Math.floor(Math.random() * possibleShifts.length)];
+        
+        $('octaveSlider').value = newOctave;
+        $('octaveVal').textContent = (newOctave > 0 ? '+' : '') + newOctave;
+        refreshChordPool();
+        
+        scheduleOctaveShift(); // Schedule next shift
+      }, delay);
+    }
+
+    autoOctaveToggle.addEventListener('change', () => {
+      autoOctaveVal.textContent = autoOctaveToggle.checked ? 'on' : 'off';
+      if (autoOctaveToggle.checked && isPlaying) {
+        scheduleOctaveShift();
+      } else if (octaveShiftTimeout) {
+        clearTimeout(octaveShiftTimeout);
+        octaveShiftTimeout = null;
+      }
     });
 
     // ── Audio engine ──────────────────────────────────────────
@@ -977,6 +1072,70 @@
       return notes;
     }
 
+    // ── Markov chain harmony ──────────────────────────────────
+    // Transition weights based on common harmonic progressions
+    // These weights favor musically satisfying chord movements
+    function getMarkovWeights(fromIndex, poolSize) {
+      if (poolSize < 1) return [];
+      
+      // Default: equal weights for all chords
+      const weights = Array(poolSize).fill(1);
+      
+      // For 7-note scales (Major, Minor, Dorian, Lydian)
+      if (poolSize === 7) {
+        // I, ii, iii, IV, V, vi, vii°
+        const movements = {
+          0: [3, 4, 5],      // I → IV, V, vi (strong)
+          1: [3, 4],         // ii → IV, V
+          2: [1, 5],         // iii → ii, vi
+          3: [4, 0, 1],      // IV → V, I, ii (subdominant movement)
+          4: [0, 3, 5],      // V → I, IV, vi (dominant resolution)
+          5: [3, 1, 4],      // vi → IV, ii, V
+          6: [0, 4, 5],      // vii° → I, V, vi
+        };
+        
+        if (fromIndex >= 0 && movements[fromIndex]) {
+          movements[fromIndex].forEach(to => { weights[to] += 4; });
+          weights[0] += 1; // Slight pull toward tonic
+        }
+      }
+      
+      // For 5-note scales (Pentatonic)
+      else if (poolSize === 5) {
+        const movements = {
+          0: [3, 4],         // I → IV, V
+          1: [0, 3],         // ii → I, IV
+          2: [0, 4],         // iii → I, V
+          3: [0, 1],         // IV → I, ii
+          4: [0, 3],         // V → I, IV
+        };
+        
+        if (fromIndex >= 0 && movements[fromIndex]) {
+          movements[fromIndex].forEach(to => { weights[to] += 3; });
+        }
+      }
+      
+      // For other pool sizes, use proximity-based weights
+      else {
+        for (let i = 0; i < poolSize; i++) {
+          const distance = Math.abs(i - fromIndex);
+          if (distance === 1 || distance === 4) weights[i] += 2; // Neighbors and 4th/5th
+        }
+      }
+      
+      return weights;
+    }
+
+    function weightedRandomIndex(weights) {
+      const total = weights.reduce((sum, w) => sum + w, 0);
+      let random = Math.random() * total;
+      for (let i = 0; i < weights.length; i++) {
+        random -= weights[i];
+        if (random <= 0) return i;
+      }
+      return weights.length - 1;
+    }
+
     function pickNextChord() {
       if (!currentChordPool.length) return { name: '\u2014', notes: [60] };
 
@@ -992,9 +1151,26 @@
         }
       }
 
+      const musicality = musicalitySlider.value / 100; // 0 = random, 1 = strict Markov
       let idx;
-      do { idx = Math.floor(Math.random() * currentChordPool.length); }
-      while (idx === lastChordIndex && currentChordPool.length > 1);
+      
+      if (musicality > 0 && lastChordIndex >= 0 && lastChordIndex < currentChordPool.length) {
+        // Blend between random and Markov-weighted selection
+        if (Math.random() < musicality) {
+          // Use Markov chain
+          const weights = getMarkovWeights(lastChordIndex, currentChordPool.length);
+          idx = weightedRandomIndex(weights);
+        } else {
+          // Pure random (original behavior)
+          do { idx = Math.floor(Math.random() * currentChordPool.length); }
+          while (idx === lastChordIndex && currentChordPool.length > 1);
+        }
+      } else {
+        // Fallback: pure random
+        do { idx = Math.floor(Math.random() * currentChordPool.length); }
+        while (idx === lastChordIndex && currentChordPool.length > 1);
+      }
+      
       lastChordIndex = idx;
       return currentChordPool[idx];
     }
@@ -1019,11 +1195,16 @@
       playIcon.style.display = 'none'; stopIcon.style.display = 'block';
       playBtn.classList.add('active'); bgGlow.classList.add('active');
       scheduleNextChord();
+      if (autoOctaveToggle.checked) scheduleOctaveShift();
     }
 
     function stop() {
       isPlaying = false;
       clearTimeout(chordTimeout);
+      if (octaveShiftTimeout) {
+        clearTimeout(octaveShiftTimeout);
+        octaveShiftTimeout = null;
+      }
       releaseVoices(activeVoices);
       activeVoices = [];
       playIcon.style.display = 'block'; stopIcon.style.display = 'none';
@@ -1044,7 +1225,7 @@
     });
 
     [attackSlider, releaseSlider, cutoffSlider, resoSlider,
-     detuneSlider, vibratoSlider, driftSlider, tempoSlider].forEach(s =>
+     detuneSlider, vibratoSlider, driftSlider, tempoSlider, musicalitySlider].forEach(s =>
       s.addEventListener('input', updateAllDisplays)
     );
 
